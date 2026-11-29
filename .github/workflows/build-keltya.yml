@@ -95,6 +95,36 @@ jobs:
           export CLANG_DIR="$HOME/clang"
           scripts/ci/build-flavor.sh ksun-plain
 
+      - name: Generate gaming baseline audit
+        if: always()
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          {
+            echo "KelTya gaming baseline audit"
+            echo "Source ref: theettam-2.8"
+            echo "Makefile kernel version: $(make -s kernelversion)"
+            echo
+            echo "[Kernel identity and scheduler]"
+            grep -E '^(CONFIG_LOCALVERSION=|CONFIG_LOCALVERSION_AUTO=|CONFIG_UNAME_OVERRIDE=|CONFIG_UNAME_OVERRIDE_STRING=|CONFIG_HZ=|CONFIG_PREEMPT=|CONFIG_SCHED_BORE=|CONFIG_UCLAMP_TASK=|CONFIG_UCLAMP_BUCKETS_COUNT=|CONFIG_RT_SOFTIRQ_AWARE_SCHED=)' out/.config || true
+            echo
+            echo "[CPU frequency]"
+            grep -E '^(CONFIG_CPU_FREQ=|CONFIG_CPU_FREQ_DEFAULT_GOV_|CONFIG_CPU_FREQ_GOV_)' out/.config || true
+            echo
+            echo "[GPU and devfreq]"
+            grep -E '^(CONFIG_QCOM_KGSL=|CONFIG_DEVFREQ=|CONFIG_PM_DEVFREQ=|CONFIG_DEVFREQ_GOV_)' out/.config || true
+            echo
+            echo "[Thermal and power]"
+            grep -E '^(CONFIG_THERMAL=|CONFIG_THERMAL_GOV_|CONFIG_CPU_THERMAL=|CONFIG_DEVFREQ_THERMAL=|CONFIG_THERMAL_EMULATION=|CONFIG_ENERGY_MODEL=)' out/.config || true
+            echo
+            echo "[Memory and I/O]"
+            grep -E '^(CONFIG_ZRAM=|CONFIG_ZRAM_WRITEBACK=|CONFIG_MQ_IOSCHED_|CONFIG_IOSCHED_BFQ=|CONFIG_PSI=)' out/.config || true
+            echo
+            echo "[KMI summary]"
+            cat out/kmi-summary.txt 2>/dev/null || true
+          } > out/keltya-gaming-baseline-audit.txt
+
       - name: Upload compile evidence (not flashable)
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -108,3 +138,4 @@ jobs:
             kernel/out/build.log
             kernel/out/kmi-diff.txt
             kernel/out/kmi-summary.txt
+            kernel/out/keltya-gaming-baseline-audit.txt
