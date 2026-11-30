@@ -47,8 +47,8 @@ jobs:
             24069PC21G|24069RA21C) device_ok=1 ;;
           esac
           if [ "$device_ok" != "1" ]; then
-            ui_print "ERROR: This package is only for POCO F6 / Redmi Turbo 3 (Peridot)."
-            abort "Device check failed. No partition was changed."
+            echo "ERROR: This package is only for POCO F6 / Redmi Turbo 3 (Peridot)." >&2
+            exit 1
           fi
 
           """
@@ -174,6 +174,9 @@ jobs:
               raise SystemExit("Unsafe legacy write_boot fallback remains in installer")
           if script.index("Explicit device guard") > script.index(". tools/ak3-core.sh"):
               raise SystemExit("Device guard must run before importing AnyKernel core")
+          guard = script.split(". tools/ak3-core.sh", 1)[0]
+          if "exit 1" not in guard or "abort " in guard or "ui_print " in guard:
+              raise SystemExit("Pre-core device guard must fail using shell built-ins only")
           print(f"PASS: {zips[0].name}")
           print("PASS: boot-only target, mandatory active-slot init_boot check, early device guard")
           PY
