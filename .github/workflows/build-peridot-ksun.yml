@@ -19,6 +19,14 @@ jobs:
           path: kernel-src
           fetch-depth: 1
 
+      - name: Apply KelTya package branding (keep kernel ABI unchanged)
+        run: |
+          set -euo pipefail
+          # Rename package/installer branding only. Do not alter CONFIG_LOCALVERSION
+          # or KMI-related kernel build settings.
+          sed -i 's/Theettam/KelTya/g' kernel-src/scripts/ci/build-flavor.sh
+          grep -nE 'ZIP_PREFIX=|kernel.string=|KelTya \$ZIP_VERSION' kernel-src/scripts/ci/build-flavor.sh
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
