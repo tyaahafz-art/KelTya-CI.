@@ -78,11 +78,11 @@ jobs:
         with:
           name: peridot-ksun-6.1.176
           path: |
-            /tmp/peridot-dist/*.zip
-            /tmp/peridot-dist/Image-*
-            /tmp/peridot-dist/Module.symvers-*
-            /tmp/peridot-dist/config-*
+            ../peridot-dist/*.zip
+            ../peridot-dist/Image-*
+            ../peridot-dist/Module.symvers-*
+            ../peridot-dist/config-*
             /tmp/peridot-out/build.log
             /tmp/peridot-out/kmi-diff.txt
-          if-no-files-found: warn
+          if-no-files-found: error
           retention-days: 7
