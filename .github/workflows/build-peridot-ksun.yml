@@ -49,10 +49,20 @@ jobs:
           done
           ./bin/clang --version | head -1
 
+      - name: Create clean build path
+        run: |
+          set -euo pipefail
+          ln -s "$GITHUB_WORKSPACE/kernel-src" /tmp/peridot-kernel
+          mkdir -p /tmp/peridot-out /tmp/peridot-dist
+          echo "Logical source path: /tmp/peridot-kernel"
+          test -f /tmp/peridot-kernel/Makefile
+
       - name: Build KSUN standard (no SUSFS)
-        working-directory: kernel-src
+        working-directory: /tmp/peridot-kernel
         env:
           CLANG_DIR: /home/runner/clang
+          OUT: /tmp/peridot-out
+          DIST: /tmp/peridot-dist
           ZIP_VERSION: '2.8'
           KMI_STRICT: '1'
           SKIP_ZIP: '0'
@@ -68,11 +78,11 @@ jobs:
         with:
           name: peridot-ksun-6.1.176
           path: |
-            kernel-src/dist/*.zip
-            kernel-src/dist/Image-*
-            kernel-src/dist/Module.symvers-*
-            kernel-src/dist/config-*
-            kernel-src/out/build.log
-            kernel-src/out/kmi-diff.txt
+            /tmp/peridot-dist/*.zip
+            /tmp/peridot-dist/Image-*
+            /tmp/peridot-dist/Module.symvers-*
+            /tmp/peridot-dist/config-*
+            /tmp/peridot-out/build.log
+            /tmp/peridot-out/kmi-diff.txt
           if-no-files-found: warn
           retention-days: 7
