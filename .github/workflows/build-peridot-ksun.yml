@@ -36,7 +36,7 @@ jobs:
           s = p.read_text()
           s = s.replace("is_slot_device=auto", "is_slot_device=1", 1)
           marker = ". tools/ak3-core.sh\n"
-          guard = """\n# Explicit device guard: accept Peridot product identifiers or known model IDs.
+          guard = """# Explicit device guard: accept Peridot product identifiers or known model IDs.
           device_ok=0
           for prop in ro.product.device ro.build.product ro.product.vendor.device ro.vendor.product.device; do
             value="$(getprop "$prop" 2>/dev/null | tr '[:upper:]' '[:lower:]')"
@@ -50,11 +50,34 @@ jobs:
             ui_print "ERROR: This package is only for POCO F6 / Redmi Turbo 3 (Peridot)."
             abort "Device check failed. No partition was changed."
           fi
+
           """
+          old_install = """if [ -L "/dev/block/bootdevice/by-name/init_boot_a" -o -L "/dev/block/by-name/init_boot_a" ]; then
+              split_boot # for devices with init_boot ramdisk
+              flash_boot # for devices with init_boot ramdisk
+          else
+              dump_boot # use split_boot to skip ramdisk unpack, e.g. for devices with init_boot ramdisk
+              write_boot # use flash_boot to skip ramdisk repack, e.g. for devices with init_boot ramdisk
+          fi"""
+          new_install = """init_boot_block=""
+          for path in /dev/block/bootdevice/by-name /dev/block/by-name; do
+            if [ -e "$path/init_boot$slot" ]; then
+              init_boot_block="$path/init_boot$slot"
+              break
+            fi
+          done
+          if [ -z "$init_boot_block" ]; then
+            abort "Peridot init_boot partition for the active slot was not found. No partition was changed."
+          fi
+          split_boot
+          flash_boot"""
           if marker not in s:
               raise SystemExit("AnyKernel core import marker not found")
           if "Explicit device guard" not in s:
-              s = s.replace(marker, marker + guard, 1)
+              s = s.replace(marker, guard + marker, 1)
+          if old_install not in s:
+              raise SystemExit("Expected legacy boot install branch not found")
+          s = s.replace(old_install, new_install, 1)
           p.write_text(s)
           PY
           # Commit the CI-only branding patch locally so build-flavor's clean-tree
@@ -117,6 +140,43 @@ jobs:
         run: |
           set -euo pipefail
           scripts/ci/build-flavor.sh ksun-plain
+
+      - name: Validate Peridot installer safety invariants
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import sys
+
+          zips = sorted(Path("peridot-dist").glob("*.zip"))
+          if len(zips) != 1:
+              raise SystemExit(f"Expected exactly one kernel ZIP, found {len(zips)}")
+          with ZipFile(zips[0]) as z:
+              names = set(z.namelist())
+              candidates = [n for n in names if n.endswith("/anykernel.sh") or n == "anykernel.sh"]
+              if len(candidates) != 1:
+                  raise SystemExit(f"Expected one anykernel.sh, found {candidates}")
+              script = z.read(candidates[0]).decode("utf-8")
+          required = [
+              "block=boot",
+              "is_slot_device=1",
+              "Explicit device guard",
+              'init_boot$slot',
+              "Peridot init_boot partition for the active slot was not found",
+              "split_boot",
+              "flash_boot",
+          ]
+          missing = [item for item in required if item not in script]
+          if missing:
+              raise SystemExit(f"Installer safety validation failed; missing: {missing}")
+          if "write_boot" in script:
+              raise SystemExit("Unsafe legacy write_boot fallback remains in installer")
+          if script.index("Explicit device guard") > script.index(". tools/ak3-core.sh"):
+              raise SystemExit("Device guard must run before importing AnyKernel core")
+          print(f"PASS: {zips[0].name}")
+          print("PASS: boot-only target, mandatory active-slot init_boot check, early device guard")
+          PY
 
       - name: Upload build outputs
         if: always()
