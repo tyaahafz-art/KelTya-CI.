@@ -62,7 +62,7 @@ jobs:
         env:
           CLANG_DIR: /home/runner/clang
           OUT: /tmp/peridot-out
-          DIST: /tmp/peridot-dist
+          DIST: ../peridot-dist
           ZIP_VERSION: '2.8'
           KMI_STRICT: '1'
           SKIP_ZIP: '0'
