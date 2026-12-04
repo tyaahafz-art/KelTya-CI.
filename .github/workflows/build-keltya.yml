@@ -1,0 +1,141 @@
+name: KelTya — baseline compile check
+
+# Compile-only bring-up. This intentionally does not create a flashable ZIP
+# or publish a release. It builds the upstream Peridot KSUN 3.3.0 baseline
+# first; device/ROM compatibility must be checked separately before flashing.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ main ]
+    paths:
+      - ".github/workflows/build-keltya.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keltya-baseline-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  EXPECTED_KERNEL_VERSION: "6.1.176"
+  NEUTRON_BUILD: "30062026"
+  NEUTRON_SHA256: b473a420d693a4e3bc71b56ec4283c0e3738f87d6ac37fa202bb0be5e0a07521
+  ANTMAN_COMMIT: 0b32c45e3ad83a953b4bc3fd2feb4ad3cc87c1e8
+  ANTMAN_SHA256: deef2dcf11568403c712432ecb7678ef62c3244054ccfee8510ef94a8a8fb04d
+
+jobs:
+  build:
+    name: KSUN 3.3.0 baseline (Linux 6.1.176 + KMI check)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - name: Checkout Peridot kernel source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: Mohithash/kernel_xiaomi_sm8635
+          ref: theettam-2.8
+          path: kernel
+          fetch-depth: 1
+
+      - name: Verify upstream kernel version
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+          actual="$(make -s kernelversion)"
+          echo "Source kernel version: ${actual}"
+          test "${actual}" = "${EXPECTED_KERNEL_VERSION}" || {
+            echo "::error::Expected Linux ${EXPECTED_KERNEL_VERSION}, got ${actual}"
+            exit 1
+          }
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            bc bison flex build-essential libssl-dev libncurses-dev libelf-dev \
+            zlib1g-dev pkg-config git curl zip cpio kmod python3 ccache \
+            lld llvm dwarves zstd
+
+      - name: Install pinned Neutron clang
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/clang"
+          cd "$HOME/clang"
+          curl -fsSLO "https://github.com/Neutron-Toolchains/clang-build-catalogue/releases/download/${NEUTRON_BUILD}/neutron-clang-${NEUTRON_BUILD}.tar.zst"
+          echo "${NEUTRON_SHA256}  neutron-clang-${NEUTRON_BUILD}.tar.zst" | sha256sum -c
+          tar -I zstd -xf "neutron-clang-${NEUTRON_BUILD}.tar.zst"
+          rm -f "neutron-clang-${NEUTRON_BUILD}.tar.zst"
+          curl -fsSLo antman "https://raw.githubusercontent.com/Neutron-Toolchains/antman/${ANTMAN_COMMIT}/antman"
+          echo "${ANTMAN_SHA256}  antman" | sha256sum -c
+          chmod +x antman
+          for i in 1 2 3 4; do
+            ./antman --patch=glibc && break
+            if [ "$i" = 4 ]; then
+              echo "::error::antman glibc patch failed after 4 attempts"
+              exit 1
+            fi
+            sleep $((i * 20))
+          done
+          ./bin/clang --version | head -1
+
+      - name: Compile KernelSU-Next 3.3.0 baseline and enforce KMI gate
+        working-directory: kernel
+        env:
+          KMI_STRICT: "1"
+          SKIP_ZIP: "1"
+          ZIP_PREFIX: KelTya
+          ZIP_VERSION: baseline
+          KBUILD_BUILD_USER: keltya-ci
+          KBUILD_BUILD_HOST: github-actions
+        run: |
+          set -euo pipefail
+          export CLANG_DIR="$HOME/clang"
+          scripts/ci/build-flavor.sh ksun-plain
+
+      - name: Generate gaming baseline audit
+        if: always()
+        working-directory: kernel
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          {
+            echo "KelTya gaming baseline audit"
+            echo "Source ref: theettam-2.8"
+            echo "Makefile kernel version: $(make -s kernelversion)"
+            echo
+            echo "[Kernel identity and scheduler]"
+            grep -E '^(CONFIG_LOCALVERSION=|CONFIG_LOCALVERSION_AUTO=|CONFIG_UNAME_OVERRIDE=|CONFIG_UNAME_OVERRIDE_STRING=|CONFIG_HZ=|CONFIG_PREEMPT=|CONFIG_SCHED_BORE=|CONFIG_UCLAMP_TASK=|CONFIG_UCLAMP_BUCKETS_COUNT=|CONFIG_RT_SOFTIRQ_AWARE_SCHED=)' out/.config || true
+            echo
+            echo "[CPU frequency]"
+            grep -E '^(CONFIG_CPU_FREQ=|CONFIG_CPU_FREQ_DEFAULT_GOV_|CONFIG_CPU_FREQ_GOV_)' out/.config || true
+            echo
+            echo "[GPU and devfreq]"
+            grep -E '^(CONFIG_QCOM_KGSL=|CONFIG_DEVFREQ=|CONFIG_PM_DEVFREQ=|CONFIG_DEVFREQ_GOV_)' out/.config || true
+            echo
+            echo "[Thermal and power]"
+            grep -E '^(CONFIG_THERMAL=|CONFIG_THERMAL_GOV_|CONFIG_CPU_THERMAL=|CONFIG_DEVFREQ_THERMAL=|CONFIG_THERMAL_EMULATION=|CONFIG_ENERGY_MODEL=)' out/.config || true
+            echo
+            echo "[Memory and I/O]"
+            grep -E '^(CONFIG_ZRAM=|CONFIG_ZRAM_WRITEBACK=|CONFIG_MQ_IOSCHED_|CONFIG_IOSCHED_BFQ=|CONFIG_PSI=)' out/.config || true
+            echo
+            echo "[KMI summary]"
+            cat out/kmi-summary.txt 2>/dev/null || true
+          } > out/keltya-gaming-baseline-audit.txt
+
+      - name: Upload compile evidence (not flashable)
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: keltya-baseline-compile-evidence
+          if-no-files-found: warn
+          path: |
+            kernel/dist/Image-ksun-plain
+            kernel/dist/Module.symvers-ksun-plain
+            kernel/dist/config-ksun-plain
+            kernel/out/build.log
+            kernel/out/kmi-diff.txt
+            kernel/out/kmi-summary.txt
+            kernel/out/keltya-gaming-baseline-audit.txt
